@@ -25,6 +25,7 @@ on:
       - main
       - upstream/nyxian-sidestore-integration
       - ci/unsigned-ipa-preflight-20261202
+      - ci/unsigned-ipa-artifact-seed-20261202
     paths:
       - 'Makefile'
       - 'Package.swift'
@@ -1658,7 +1659,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish unsigned IPA release asset
-        if: ${{ success() && github.ref != 'refs/heads/ci/unsigned-ipa-preflight-20261202' && !inputs.build_only }}
+        if: ${{ success() && github.ref != 'refs/heads/ci/unsigned-ipa-preflight-20261202' && github.ref != 'refs/heads/ci/unsigned-ipa-artifact-seed-20261202' && !inputs.build_only }}
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
           BUILD_MODE: ${{ env.LITTER_IOS_BUILD_MODE }}

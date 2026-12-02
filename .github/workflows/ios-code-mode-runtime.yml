@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   v8:
@@ -28,18 +29,48 @@ jobs:
         with:
           path: build/ios-code-mode
           key: ios-v8-sandbox-150.4.0-5c15a699-v1-${{ matrix.target }}-${{ hashFiles('tools/scripts/build-ios-code-mode-runtime.sh', 'patches/rusty-v8/**') }}
-      - uses: actions/checkout@v5
+      # Reuse same-repo artifacts only for the exact cache key built and
+      # validated in run 40795993825. Never use them after an input change.
+      - name: Restore retained V8 artifact for the exact inputs
+        id: retained
+        if: steps.cache.outputs.cache-hit != 'true' && hashFiles('tools/scripts/build-ios-code-mode-runtime.sh', 'patches/rusty-v8/**') == '4b19e591c0c6a30343baec2cd1f7e834b40f32b3b741f4ad26d293750ee6182c'
+        continue-on-error: true
+        uses: actions/download-artifact@v5
+        with:
+          github-token: ${{ github.token }}
+          run-id: 40795993825
+          artifact-ids: ${{ matrix.target == 'aarch64-apple-ios' && '12863268818' || '12863688067' }}
+          merge-multiple: true
+          path: build/ios-code-mode
+      - name: Validate retained V8 archive
+        id: retained_check
         if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          root="build/ios-code-mode/${{ matrix.target }}"
+          if [[ "${{ steps.retained.outcome }}" == success ]] &&
+             (cd "$root" && test -s librusty_v8.a.gz && test -s src_binding.rs && shasum -a 256 -c SHA256SUMS); then
+            echo "usable=true" >> "$GITHUB_OUTPUT"
+          else
+            rm -rf -- "$root"
+            echo "usable=false" >> "$GITHUB_OUTPUT"
+            if [[ "$GITHUB_REF" == 'refs/heads/ci/unsigned-ipa-artifact-seed-20261202' ]]; then
+              echo "::error::Neither the cache nor the matching retained artifact is usable; stopping before an expensive source rebuild."
+              exit 1
+            fi
+          fi
+      - uses: actions/checkout@v5
+        if: steps.cache.outputs.cache-hit != 'true' && steps.retained_check.outputs.usable != 'true'
         with:
           repository: denoland/rusty_v8
           ref: 5c15a6995c9bb4bacd3e341b59fff32c909c80bf
           submodules: recursive
           path: build/rusty-v8-source
       - name: Install build dependencies
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.cache.outputs.cache-hit != 'true' && steps.retained_check.outputs.usable != 'true'
         run: brew install ninja llvm
       - name: Build jitless sandboxed V8 from pinned source
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.cache.outputs.cache-hit != 'true' && steps.retained_check.outputs.usable != 'true'
         run: tools/scripts/build-ios-code-mode-runtime.sh "${{ matrix.target }}"
       - name: Verify complete archive
         run: |
