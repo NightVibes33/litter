@@ -23,7 +23,7 @@ SYSCALL_CONSUMERS = (
 
 def patch_liveshim_module_import(text: str) -> str:
     """Import the whole module, including declarations hidden by a prior submodule import."""
-    header = re.compile(r"^#(?:import|include) <LiveShim/LiveShimSyscall\.h>$", re.MULTILINE)
+    header = re.compile(r"^#(?:import|include) <(?:Frameworks/)?LiveShim/LiveShimSyscall\.h>$", re.MULTILINE)
     if re.search(r"^@import LiveShim;$", text, re.MULTILINE):
         return text
     if len(header.findall(text)) != 1:

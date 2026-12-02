@@ -18,11 +18,11 @@ SPEC.loader.exec_module(PATCH)
 class NyxianObjCImportsTests(unittest.TestCase):
     def test_every_syscall_consumer_includes_liveprocess_workspace_service(self):
         consumers = {path.as_posix() for path in PATCH.SYSCALL_CONSUMERS}
-        self.assertIn(
-            "ThirdParty/EmexDE/Source/LiveProcess/LindChain/Services/bootstrapd/LDEApplicationWorkspaceService.m",
-            "ThirdParty/EmexDE/Source/LiveProcess/LindChain/Services/bootstrapd/LDEApplicationWorkspace.m",
-            consumers,
-        )
+        for name in ("LDEApplicationWorkspaceService.m", "LDEApplicationWorkspace.m"):
+            self.assertIn(
+                f"ThirdParty/EmexDE/Source/LiveProcess/LindChain/Services/bootstrapd/{name}",
+                consumers,
+            )
 
     def test_patch_run_updates_each_declared_consumer_without_changing_syscalls(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -44,11 +44,12 @@ class NyxianObjCImportsTests(unittest.TestCase):
 
     def test_explicit_module_import_for_both_upstream_header_styles(self):
         for directive in ("import", "include"):
-            source = f"#import <Foundation/Foundation.h>\n#{directive} <LiveShim/LiveShimSyscall.h>\nvoid run(void) {{ liveshim_syscall(1, 2); }}\n"
-            result = PATCH.patch_liveshim_module_import(source)
-            self.assertIn("@import LiveShim;", result)
-            self.assertIn("void run(void) { liveshim_syscall(1, 2); }", result)
-            self.assertEqual(PATCH.patch_liveshim_module_import(result), result)
+            for prefix in ("", "Frameworks/"):
+                source = f"#import <Foundation/Foundation.h>\n#{directive} <{prefix}LiveShim/LiveShimSyscall.h>\nvoid run(void) {{ liveshim_syscall(1, 2); }}\n"
+                result = PATCH.patch_liveshim_module_import(source)
+                self.assertIn("@import LiveShim;", result)
+                self.assertIn("void run(void) { liveshim_syscall(1, 2); }", result)
+                self.assertEqual(PATCH.patch_liveshim_module_import(result), result)
 
     def test_missing_or_ambiguous_import_fails_instead_of_inventing_a_prototype(self):
         for source in ("void run(void);", "#import <LiveShim/LiveShimSyscall.h>\n" * 2):

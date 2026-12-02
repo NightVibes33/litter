@@ -24,6 +24,7 @@ on:
     branches:
       - main
       - upstream/nyxian-sidestore-integration
+      - ci/unsigned-ipa-preflight-20261202
     paths:
       - 'Makefile'
       - 'Package.swift'
@@ -53,6 +54,7 @@ on:
       - 'tools/scripts/nyxian-toolchain-provenance.py'
       - 'tools/scripts/patch-emexde-generated-swift-imports-for-ios-ci.py'
       - 'tools/scripts/patch-nyxian-objc-ci-imports.py'
+      - 'tools/scripts/tests/test_nyxian_objc_ci_imports.py'
       - 'tools/scripts/patch-ios-fast-device-project.py'
       - 'tools/scripts/buildkit-native-source-fingerprint.sh'
       - 'tools/scripts/upload-buildkit-assets-release.sh'
@@ -77,10 +79,27 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[replace-broken-unsigned]') }}
 
 jobs:
+  source-preflight:
+    name: Validate pinned Nyxian imports before building
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check out pinned Nyxian sources only
+        run: git submodule update --init --depth 1 ThirdParty/EmexDE/Source
+      - name: Run import regression tests and verify the actual checkout
+        run: |
+          python3 -m unittest discover -s tools/scripts/tests -p test_nyxian_objc_ci_imports.py
+          python3 tools/scripts/patch-nyxian-objc-ci-imports.py
+
   ios-code-mode-runtime:
+    needs: source-preflight
     uses: ./.github/workflows/ios-code-mode-runtime.yml
 
   nyxian-toolchain:
+    needs: source-preflight
     if: github.event_name != 'workflow_dispatch' || inputs.build_mode == 'full-sideload' || inputs.build_mode == 'cached-full-sideload' || inputs.build_mode == 'nyxian-private'
     uses: ./.github/workflows/nyxian-toolchain.yml
     with:
@@ -1639,7 +1658,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish unsigned IPA release asset
-        if: ${{ success() && !inputs.build_only }}
+        if: ${{ success() && github.ref != 'refs/heads/ci/unsigned-ipa-preflight-20261202' && !inputs.build_only }}
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
           BUILD_MODE: ${{ env.LITTER_IOS_BUILD_MODE }}
