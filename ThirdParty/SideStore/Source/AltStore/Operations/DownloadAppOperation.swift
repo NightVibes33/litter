@@ -301,7 +301,13 @@ private extension DownloadAppOperation
                         }
                         
                         let (fileURL, _) = try Result((fileURL, response), error).get()
-                        continuation.resume(returning: fileURL)
+                        // URLSession may delete its temporary file when this callback returns.
+                        // Move it to a private path for the async consumer and its existing cleanup.
+                        let retainedFileURL = FileManager.default.temporaryDirectory
+                            .appendingPathComponent(UUID().uuidString)
+                            .appendingPathExtension("ipa")
+                        try FileManager.default.moveItem(at: fileURL, to: retainedFileURL)
+                        continuation.resume(returning: retainedFileURL)
                     
 //                        self.printWithTid("downloadtask completed: fileURL: \(fileURL) URL: \(downloadURL)")
                     }

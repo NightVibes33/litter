@@ -160,8 +160,25 @@ struct FeatherSigningOptions: Codable, Equatable, Sendable {
     static let defaults = FeatherSigningOptions()
 
     static func load() -> FeatherSigningOptions {
-        guard let data = UserDefaults.standard.data(forKey: FeatherSigningMaterialStore.optionsKey),
-              let options = try? JSONDecoder().decode(FeatherSigningOptions.self, from: data) else {
+        guard let data = UserDefaults.standard.data(forKey: FeatherSigningMaterialStore.optionsKey) else {
+            return .defaults.normalizedForFeatherCertificate
+        }
+        return decodeStoredOptions(data)
+    }
+
+    static func decodeStoredOptions(_ data: Data) -> FeatherSigningOptions {
+        let decoder = JSONDecoder()
+        if let options = try? decoder.decode(FeatherSigningOptions.self, from: data) {
+            return options.normalizedForFeatherCertificate
+        }
+
+        // Older saved preferences may not contain fields introduced later.
+        // Retain valid saved choices while filling missing fields from current defaults.
+        guard let defaultData = try? JSONEncoder().encode(Self.defaults),
+              let defaultFields = (try? JSONSerialization.jsonObject(with: defaultData)) as? [String: Any],
+              let savedFields = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let merged = try? JSONSerialization.data(withJSONObject: defaultFields.merging(savedFields) { _, saved in saved }),
+              let options = try? decoder.decode(FeatherSigningOptions.self, from: merged) else {
             return .defaults.normalizedForFeatherCertificate
         }
         return options.normalizedForFeatherCertificate
