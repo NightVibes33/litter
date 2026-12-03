@@ -21,8 +21,8 @@ permissions:
 
 jobs:
   compiler:
-    # Validation fallback uses the same Xcode 26.3 build on another Arm image.
-    runs-on: ${{ github.ref_name == 'ci/unsigned-ipa-artifact-seed-20261202' && 'macos-15' || 'macos-26' }}
+    # Match the macOS 26 Arm image used by the cached V8 workers.
+    runs-on: macos-26
     timeout-minutes: 360
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
