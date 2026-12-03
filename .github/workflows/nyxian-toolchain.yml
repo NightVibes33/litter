@@ -71,10 +71,10 @@ jobs:
             rm -rf build/nyxian-toolchain
           fi
       - name: Install upstream build dependencies
-        if: steps.prebuilt.outputs.available != 'true' && !inputs.cache_only && github.ref_name != 'ci/unsigned-ipa-artifact-seed-20261202'
+        if: steps.prebuilt.outputs.available != 'true' && !inputs.cache_only
         run: brew install cmake ninja pkgconf ldid dpkg libarchive openssl
       - name: Build complete pinned upstream compiler
-        if: steps.prebuilt.outputs.available != 'true' && !inputs.cache_only && github.ref_name != 'ci/unsigned-ipa-artifact-seed-20261202'
+        if: steps.prebuilt.outputs.available != 'true' && !inputs.cache_only
         run: tools/scripts/build-matched-nyxian-toolchain.sh
       - name: Verify produced artifacts
         run: |
