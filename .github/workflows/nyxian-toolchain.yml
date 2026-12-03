@@ -73,8 +73,124 @@ jobs:
       - name: Install upstream build dependencies
         if: steps.prebuilt.outputs.available != 'true' && !inputs.cache_only
         run: brew install cmake ninja pkgconf ldid dpkg libarchive openssl
+      - name: Install checkpoint tools on the validation branch
+        if: steps.prebuilt.outputs.available != 'true' && !inputs.cache_only && github.ref_name == 'ci/unsigned-ipa-artifact-seed-20261202'
+        id: checkpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install ccache
+          ccache_bin="$(command -v ccache)"
+          ios_sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          mac_sdk="$(xcrun --sdk macosx --show-sdk-path)"
+          fingerprint="$(
+            {
+              xcodebuild -version
+              sw_vers -buildVersion
+              xcrun --sdk iphoneos --show-sdk-build-version
+              xcrun --sdk macosx --show-sdk-build-version
+              ccache --version
+              cmake --version
+              ninja --version
+              shasum -a 256 .github/workflows/nyxian-toolchain.yml
+              printf '%s\n' "$GITHUB_WORKSPACE" "$ios_sdk" "$mac_sdk"
+            } | shasum -a 256 | cut -d ' ' -f 1
+          )"
+          echo "host=$fingerprint" >> "$GITHUB_OUTPUT"
+          echo "CCACHE_DIR=$RUNNER_TEMP/nyxian-ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=2G" >> "$GITHUB_ENV"
+          echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
+          echo "CMAKE_C_COMPILER_LAUNCHER=$ccache_bin" >> "$GITHUB_ENV"
+          echo "CMAKE_CXX_COMPILER_LAUNCHER=$ccache_bin" >> "$GITHUB_ENV"
+      - name: Restore exact compiler object checkpoint
+        if: steps.checkpoint.outcome == 'success'
+        id: objects
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/nyxian-ccache
+          key: ${{ steps.cache.outputs.cache-primary-key }}-objects-v1-${{ steps.checkpoint.outputs.host }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ steps.cache.outputs.cache-primary-key }}-objects-v1-${{ steps.checkpoint.outputs.host }}-
+      - name: Verify compiler caching on this Mac
+        if: steps.checkpoint.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          probe="$(mktemp -d)"
+          trap 'rm -rf "$probe"' EXIT
+          export CCACHE_DIR="$probe/cache"
+          printf '%s\n' 'int square(int x) { return x * x; }' > "$probe/test.cc"
+          cxx="$(xcrun --find clang++)"
+          ccache "$cxx" -c "$probe/test.cc" -o "$probe/first.o"
+          ccache "$cxx" -c "$probe/test.cc" -o "$probe/second.o"
+          cmp "$probe/first.o" "$probe/second.o"
+          ccache --print-stats | awk '$1 == "direct_cache_hit" || $1 == "preprocessed_cache_hit" { hits += $2 } END { exit !(hits > 0) }'
+      - name: Build pinned compiler with a checkpoint deadline
+        if: steps.checkpoint.outcome == 'success'
+        id: bounded
+        shell: bash
+        run: |
+          set -euo pipefail
+          original="$GITHUB_WORKSPACE/ThirdParty/EmexDE/Source/LLVM-On-iOS/Scripts/swift-ios-toolchain-presets.ini"
+          export SWIFT_PRESET_FILE="$RUNNER_TEMP/litter-swift-preset.ini"
+          # Append only compiler launchers to upstream's existing CMake options.
+          awk -v launcher="$CMAKE_CXX_COMPILER_LAUNCHER" '
+            { print }
+            /^extra-cmake-options=$/ {
+              print "    -DCMAKE_C_COMPILER_LAUNCHER:FILEPATH=" launcher
+              print "    -DCMAKE_CXX_COMPILER_LAUNCHER:FILEPATH=" launcher
+              found++
+            }
+            END { if (found != 1) exit 1 }
+          ' "$original" > "$SWIFT_PRESET_FILE"
+          ccache --zero-stats
+          python3 - <<'PY'
+          import os
+          import signal
+          import subprocess
+
+          child = subprocess.Popen(
+              ["tools/scripts/build-matched-nyxian-toolchain.sh"],
+              start_new_session=True,
+          )
+          try:
+              status = child.wait(timeout=300 * 60)
+          except subprocess.TimeoutExpired:
+              print("Compiler checkpoint deadline reached; stopping build before GitHub timeout.", flush=True)
+              try:
+                  os.killpg(child.pid, signal.SIGTERM)
+              except ProcessLookupError:
+                  pass
+              try:
+                  child.wait(timeout=20)
+              except subprocess.TimeoutExpired:
+                  os.killpg(child.pid, signal.SIGKILL)
+                  child.wait()
+              subprocess.run(["ccache", "--show-stats"], check=True)
+              stats = dict(line.split() for line in subprocess.check_output(
+                  ["ccache", "--print-stats"], text=True
+              ).splitlines() if len(line.split()) == 2)
+              if int(stats.get("local_storage_write", "0")) == 0:
+                  raise SystemExit("No compilation objects were saved; refusing a blind retry.")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                  out.write("checkpoint=true\n")
+          else:
+              subprocess.run(["ccache", "--show-stats"], check=True)
+              raise SystemExit(status if status >= 0 else 128 - status)
+          PY
+      - name: Save compiler objects before hosted runner cutoff
+        if: steps.bounded.outputs.checkpoint == 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/nyxian-ccache
+          key: ${{ steps.objects.outputs.cache-primary-key }}
+      - name: Stop after saving a compiler checkpoint
+        if: steps.bounded.outputs.checkpoint == 'true'
+        run: |
+          echo "::error::Compiler checkpoint saved. Retry failed jobs to restore it; no compiler bundle exists yet."
+          exit 1
       - name: Build complete pinned upstream compiler
-        if: steps.prebuilt.outputs.available != 'true' && !inputs.cache_only
+        if: steps.prebuilt.outputs.available != 'true' && !inputs.cache_only && github.ref_name != 'ci/unsigned-ipa-artifact-seed-20261202'
         run: tools/scripts/build-matched-nyxian-toolchain.sh
       - name: Verify produced artifacts
         run: |
