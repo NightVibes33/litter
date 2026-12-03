@@ -21,7 +21,8 @@ permissions:
 
 jobs:
   compiler:
-    runs-on: macos-26
+    # Validation fallback uses the same Xcode 26.3 build on another Arm image.
+    runs-on: ${{ github.ref_name == 'ci/unsigned-ipa-artifact-seed-20261202' && 'macos-15' || 'macos-26' }}
     timeout-minutes: 360
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -70,10 +71,10 @@ jobs:
             rm -rf build/nyxian-toolchain
           fi
       - name: Install upstream build dependencies
-        if: steps.prebuilt.outputs.available != 'true' && !inputs.cache_only
+        if: steps.prebuilt.outputs.available != 'true' && !inputs.cache_only && github.ref_name != 'ci/unsigned-ipa-artifact-seed-20261202'
         run: brew install cmake ninja pkgconf ldid dpkg libarchive openssl
       - name: Build complete pinned upstream compiler
-        if: steps.prebuilt.outputs.available != 'true' && !inputs.cache_only
+        if: steps.prebuilt.outputs.available != 'true' && !inputs.cache_only && github.ref_name != 'ci/unsigned-ipa-artifact-seed-20261202'
         run: tools/scripts/build-matched-nyxian-toolchain.sh
       - name: Verify produced artifacts
         run: |
